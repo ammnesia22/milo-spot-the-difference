@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Spot the Difference — Milo's Cozy Corner</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: linear-gradient(160deg, #2b2118 0%, #4a3423 55%, #6b4a2f 100%);
+    color: #fff7ea; min-height: 100vh; padding: 18px;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  h1 { font-size: 30px; letter-spacing: .5px; text-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  .sub { opacity: .85; margin: 4px 0 14px; font-size: 15px; }
+  .hud {
+    display: flex; gap: 12px; flex-wrap: wrap; justify-content: center;
+    margin-bottom: 14px;
+  }
+  .pill {
+    background: rgba(255,247,234,.12); border: 1px solid rgba(255,247,234,.35);
+    border-radius: 999px; padding: 7px 16px; font-size: 15px; font-weight: 600;
+    min-width: 118px; text-align: center;
+  }
+  .pill.warn { background: #b23a2e; border-color: #e88; }
+  .boards {
+    display: flex; gap: 16px; flex-wrap: wrap; justify-content: center;
+  }
+  .board-wrap { text-align: center; }
+  .board-wrap .label { font-size: 13px; letter-spacing: 2px; opacity: .8; margin-bottom: 6px; }
+  canvas {
+    background: #f7e8cf; border-radius: 14px; cursor: crosshair;
+    box-shadow: 0 10px 30px rgba(0,0,0,.45); max-width: 92vw; height: auto;
+    touch-action: manipulation;
+  }
+  .controls { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  button {
+    font: inherit; font-weight: 700; font-size: 15px; cursor: pointer;
+    border: none; border-radius: 999px; padding: 10px 22px;
+    background: #f2a541; color: #3a2410; box-shadow: 0 4px 14px rgba(0,0,0,.35);
+    transition: transform .08s ease, background .15s ease;
+  }
+  button:hover { background: #ffb84f; transform: translateY(-1px); }
+  button:disabled { background: #8a7a63; color: #d8cbb2; cursor: not-allowed; transform: none; }
+  button.ghost { background: transparent; color: #fff7ea; border: 2px solid rgba(255,247,234,.5); box-shadow: none; }
+  .msg { margin-top: 12px; min-height: 22px; font-size: 16px; font-weight: 600; text-align: center; }
+  .overlay {
+    position: fixed; inset: 0; background: rgba(20,12,6,.78);
+    display: none; align-items: center; justify-content: center; z-index: 10; padding: 18px;
+  }
+  .overlay.show { display: flex; }
+  .card {
+    background: #fff7ea; color: #3a2410; border-radius: 20px; padding: 34px 38px;
+    text-align: center; max-width: 440px; width: 100%;
+    box-shadow: 0 24px 60px rgba(0,0,0,.5);
+  }
+  .card .emoji { font-size: 54px; }
+  .card h2 { font-size: 28px; margin: 8px 0 6px; }
+  .card p { font-size: 16px; line-height: 1.5; margin-bottom: 18px; }
+  .card .big-score { font-size: 20px; font-weight: 800; color: #c97b1e; }
+  .dots { display: flex; gap: 6px; justify-content: center; margin-top: 10px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: rgba(255,247,234,.3); }
+  .dot.found { background: #7ec850; }
+  footer { margin-top: 18px; font-size: 12px; opacity: .6; }
+</style>
+</head>
+<body>
+  <h1>🔍 Spot the Difference</h1>
+  <div class="sub">Milo's Cozy Corner — find every difference before time runs out!</div>
+
+  <div class="hud">
+    <div class="pill" id="hud-level">Level 1 / 3</div>
+    <div class="pill" id="hud-found">Found 0 / 5</div>
+    <div class="pill" id="hud-time">⏱ 90s</div>
+    <div class="pill" id="hud-score">⭐ 0</div>
+  </div>
+
+  <div class="boards">
+    <div class="board-wrap">
+      <div class="label">ORIGINAL</div>
+      <canvas id="cv-left" width="460" height="460"></canvas>
+    </div>
+    <div class="board-wrap">
+      <div class="label">SPOT THE CHANGES</div>
+      <canvas id="cv-right" width="460" height="460"></canvas>
+    </div>
+  </div>
+
+  <div class="dots" id="dots"></div>
+  <div class="msg" id="msg">Click a difference on either picture. Wrong clicks cost 5 seconds!</div>
+
+  <div class="controls">
+    <button id="btn-hint">💡 Hint (−50 pts)</button>
+    <button id="btn-restart" class="ghost">↻ Restart level</button>
+    <button id="btn-menu" class="ghost">Levels</button>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <div class="card">
+      <div class="emoji" id="ov-emoji">🏆</div>
+      <h2 id="ov-title">You win!</h2>
+      <p id="ov-text"></p>
+      <button id="ov-btn">Next level →</button>
+    </div>
+  </div>
+
+  <footer>Original artwork drawn in code · Works 100% offline · No downloads, no tracking</footer>
+
+<script>
+"use strict";
+/* ============================================================
+   Spot the Difference — Milo's Cozy Corner
+   Fully self-contained: scenes are drawn with Canvas 2D.
+   Each level = a scene painter + a list of differences.
+   A difference: {x, y, r, label, apply(ctx)} — apply() redraws
+   the changed region on the right picture.
+   ============================================================ */
+const W = 460, H = 460;
+const left = document.getElementById("cv-left");
+const right = document.getElementById("cv-right");
+const lctx = left.getContext("2d");
+const rctx = right.getContext("2d");
+
+/* ---------- tiny drawing helpers ---------- */
+function circle(c, x, y, r, fill) {
+  c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
+  if (fill) { c.fillStyle = fill; c.fill(); }
+}
+function ellipse(c, x, y, rx, ry, fill, rot) {
+  c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2);
+  if (fill) { c.fillStyle = fill; c.fill(); }
+}
+function rrect(c, x, y, w, h, r, fill) {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+  if (fill) { c.fillStyle = fill; c.fill(); }
+}
+function tri(c, x1, y1, x2, y2, x3, y3, fill) {
+  c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.lineTo(x3, y3); c.closePath();
+  if (fill) { c.fillStyle = fill; c.fill(); }
+}
+function line(c, x1, y1, x2, y2, color, width) {
+  c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2);
+  c.strokeStyle = color; c.lineWidth = width || 3; c.lineCap = "round"; c.stroke();
+}
+function star(c, x, y, r, fill) {
+  c.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 === 0 ? r : r * 0.45;
+    const a = -Math.PI / 2 + i * Math.PI / 5;
+    const px = x + Math.cos(a) * rad, py = y + Math.sin(a) * rad;
+    i === 0 ? c.moveTo(px, py) : c.lineTo(px, py);
+  }
+  c.closePath(); c.fillStyle = fill; c.fill();
+}
+function heart(c, x, y, s, fill) {
+  c.beginPath();
+  c.moveTo(x, y + s * 0.9);
+  c.bezierCurveTo(x - s * 1.4, y, x - s * 0.7, y - s * 1.1, x, y - s * 0.35);
+  c.bezierCurveTo(x + s * 0.7, y - s * 1.1, x + s * 1.4, y, x, y + s * 0.9);
+  c.fillStyle = fill; c.fill();
+}
+function flower(c, x, y, petal, center) {
+  for (let i = 0; i < 5; i++) {
+    const a = i * Math.PI * 2 / 5 - Math.PI / 2;
+    circle(c, x + Math.cos(a) * 9, y + Math.sin(a) * 9, 7, petal);
+  }
+  circle(c, x, y, 6, center);
+}
+function cloud(c, x, y, s, fill) {
+  ellipse(c, x, y, 34 * s, 16 * s, fill);
+  ellipse(c, x - 22 * s, y + 5 * s, 22 * s, 12 * s, fill);
+  ellipse(c, x + 24 * s, y + 5 * s, 24 * s, 13 * s, fill);
+}
+function tree(c, x, y, s, leaf) {
+  rrect(c, x - 6 * s, y, 12 * s, 46 * s, 5 * s, "#7a4a26");
+  circle(c, x, y - 26 * s, 34 * s, leaf);
+  circle(c, x - 26 * s, y - 6 * s, 24 * s, leaf);
+  circle(c, x + 26 * s, y - 6 * s, 24 * s, leaf);
+}
+/* Milo the orange kitten (one folded ear) hugging Teddy */
+function milo(c, x, y, s, opts) {
+  opts = opts || {};
+  const fur = "#f59b3c", dark = "#d97c22", cream = "#fff1dc";
+  // tail
+  c.beginPath(); c.arc(x + 52 * s, y + 34 * s, 26 * s, -0.4, 2.2);
+  c.strokeStyle = fur; c.lineWidth = 13 * s; c.lineCap = "round"; c.stroke();
+  line(c, x + 72 * s, y + 16 * s, x + 76 * s, y + 30 * s, dark, 5 * s);
+  // body
+  ellipse(c, x, y + 34 * s, 44 * s, 38 * s, fur);
+  ellipse(c, x, y + 46 * s, 26 * s, 24 * s, cream);
+  // stripes on body
+  line(c, x - 38 * s, y + 22 * s, x - 26 * s, y + 26 * s, dark, 5 * s);
+  line(c, x + 38 * s, y + 22 * s, x + 26 * s, y + 26 * s, dark, 5 * s);
+  // feet
+  ellipse(c, x - 30 * s, y + 70 * s, 16 * s, 10 * s, fur);
+  ellipse(c, x + 30 * s, y + 70 * s, 16 * s, 10 * s, fur);
+  // head
+  circle(c, x, y - 22 * s, 38 * s, fur);
+  // ears (left one folded = Milo's signature)
+  tri(c, x - 34 * s, y - 44 * s, x - 40 * s, y - 78 * s, x - 8 * s, y - 56 * s, fur);
+  tri(c, x - 30 * s, y - 50 * s, x - 34 * s, y - 70 * s, x - 14 * s, y - 55 * s, "#f7b1a1");
+  if (opts.earUp) {
+    tri(c, x + 34 * s, y - 44 * s, x + 40 * s, y - 78 * s, x + 8 * s, y - 56 * s, fur);
+    tri(c, x + 30 * s, y - 50 * s, x + 34 * s, y - 70 * s, x + 14 * s, y - 55 * s, "#f7b1a1");
+  } else {
+    tri(c, x + 34 * s, y - 44 * s, x + 46 * s, y - 58 * s, x + 10 * s, y - 56 * s, fur);
+    tri(c, x + 32 * s, y - 48 * s, x + 40 * s, y - 55 * s, x + 16 * s, y - 54 * s, "#f7b1a1");
+  }
+  // forehead stripes
+  line(c, x - 12 * s, y - 56 * s, x - 12 * s, y - 44 * s, dark, 4 * s);
+  line(c, x, y - 58 * s, x, y - 45 * s, dark, 4 * s);
+  line(c, x + 12 * s, y - 56 * s, x + 12 * s, y - 44 * s, dark, 4 * s);
+  // muzzle
+  ellipse(c, x, y - 8 * s, 20 * s, 14 * s, cream);
+  // eyes
+  if (opts.sleepy) {
+    c.beginPath(); c.arc(x - 15 * s, y - 28 * s, 7 * s, 0.15 * Math.PI, 0.85 * Math.PI);
+    c.strokeStyle = "#4a2c14"; c.lineWidth = 3 * s; c.stroke();
+    c.beginPath(); c.arc(x + 15 * s, y - 28 * s, 7 * s, 0.15 * Math.PI, 0.85 * Math.PI);
+    c.stroke();
+  } else {
+    ellipse(c, x - 15 * s, y - 28 * s, 6 * s, 8 * s, "#4a2c14");
+    ellipse(c, x + 15 * s, y - 28 * s, 6 * s, 8 * s, "#4a2c14");
+    circle(c, x - 13 * s, y - 31 * s, 2 * s, "#fff");
+    circle(c, x + 17 * s, y - 31 * s, 2 * s, "#fff");
+  }
+  // nose + mouth
+  tri(c, x - 5 * s, y - 15 * s, x + 5 * s, y - 15 * s, x, y - 9 * s, "#e56b7a");
+  c.beginPath(); c.arc(x - 6 * s, y - 8 * s, 6 * s, 0.1 * Math.PI, 0.9 * Math.PI);
+  c.strokeStyle = "#8a5a30"; c.lineWidth = 2.5 * s; c.stroke();
+  c.beginPath(); c.arc(x + 6 * s, y - 8 * s, 6 * s, 0.1 * Math.PI, 0.9 * Math.PI);
+  c.stroke();
+  // whiskers
+  line(c, x - 22 * s, y - 14 * s, x - 44 * s, y - 18 * s, "#e8d9c0", 2 * s);
+  line(c, x - 22 * s, y - 9 * s, x - 44 * s, y - 6 * s, "#e8d9c0", 2 * s);
+  line(c, x + 22 * s, y - 14 * s, x + 44 * s, y - 18 * s, "#e8d9c0", 2 * s);
+  line(c, x + 22 * s, y - 9 * s, x + 44 * s, y - 6 * s, "#e8d9c0", 2 * s);
+  // blush
+  ellipse(c, x - 28 * s, y - 16 * s, 7 * s, 4 * s, "rgba(245,140,120,.55)");
+  ellipse(c, x + 28 * s, y - 16 * s, 7 * s, 4 * s, "rgba(245,140,120,.55)");
+  // bow tie (optional difference)
+  if (opts.bow) {
+    tri(c, x, y + 12 * s, x - 18 * s, y + 3 * s, x - 18 * s, y + 21 * s, "#3e7cb1");
+    tri(c, x, y + 12 * s, x + 18 * s, y + 3 * s, x + 18 * s, y + 21 * s, "#3e7cb1");
+    circle(c, x, y + 12 * s, 6 * s, "#2c5a82");
+  }
+}
+function teddy(c, x, y, s, opts) {
+  opts = opts || {};
+  const fur = "#c98d5e", cream = "#f3ddba";
+  circle(c, x - 20 * s, y - 30 * s, 11 * s, fur);
+  circle(c, x + 20 * s, y - 30 * s, 11 * s, fur);
+  circle(c, x - 20 * s, y - 30 * s, 5.5 * s, cream);
+  circle(c, x + 20 * s, y - 30 * s, 5.5 * s, cream);
+  ellipse(c, x, y + 26 * s, 27 * s, 30 * s, fur);
+  ellipse(c, x, y + 32 * s, 17 * s, 20 * s, cream);
+  ellipse(c, x - 30 * s, y + 14 * s, 10 * s, 18 * s, fur, 0.5);
+  ellipse(c, x + 30 * s, y + 14 * s, 10 * s, 18 * s, fur, -0.5);
+  ellipse(c, x - 18 * s, y + 54 * s, 12 * s, 9 * s, fur);
+  ellipse(c, x + 18 * s, y + 54 * s, 12 * s, 9 * s, fur);
+  circle(c, x, y - 14 * s, 25 * s, fur);
+  ellipse(c, x, y - 6 * s, 13 * s, 10 * s, cream);
+  ellipse(c, x, y - 11 * s, 6 * s, 4.5 * s, "#6b4226");
+  line(c, x, y - 7 * s, x, y - 2 * s, "#6b4226", 2 * s);
+  circle(c, x - 10 * s, y - 20 * s, 3.4 * s, "#3a2410");
+  if (!opts.missingEye) circle(c, x + 10 * s, y - 20 * s, 3.4 * s, "#3a2410");
+  else { line(c, x + 6 * s, y - 24 * s, x + 14 * s, y - 16 * s, "#8a5a30", 2 * s);
+         line(c, x + 14 * s, y - 24 * s, x + 6 * s, y - 16 * s, "#8a5a30", 2 * s); }
+  if (opts.heartPatch) heart(c, x, y + 30 * s, 11 * s, "#d94f5c");
+}
+
+/* ============================================================
+   LEVEL 1 — Cozy Window (5 differences, 90s)
+   ============================================================ */
+function paintLevel1(c, variant) {
+  // wall + floor
+  c.fillStyle = "#f2ddba"; c.fillRect(0, 0, W, 330);
+  c.fillStyle = "#b97e4a"; c.fillRect(0, 330, W, 130);
+  for (let i = 0; i < 6; i++) line(c, 0, 352 + i * 20, W, 352 + i * 20, "rgba(120,70,30,.35)", 2);
+  // window
+  rrect(c, 120, 40, 220, 220, 14, "#8a5a30");
+  const sky = c.createLinearGradient(0, 52, 0, 248);
+  sky.addColorStop(0, "#aee2ff"); sky.addColorStop(1, "#e6f6ff");
+  c.fillStyle = sky; c.fillRect(132, 52, 196, 196);
+  // sun (difference: color)
+  const sunColor = variant === "right" ? "#ff9d5c" : "#ffd94d";
+  circle(c, 280, 100, 26, sunColor);
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4;
+    line(c, 280 + Math.cos(a) * 32, 100 + Math.sin(a) * 32,
+            280 + Math.cos(a) * 42, 100 + Math.sin(a) * 42, sunColor, 4);
+  }
+  cloud(c, 185, 95, 0.8, "#ffffff");
+  cloud(c, 250, 150, 0.6, "rgba(255,255,255,.9)");
+  // hills + tree outside
+  ellipse(c, 180, 262, 120, 42, "#8fd07a");
+  ellipse(c, 310, 268, 110, 38, "#6fb95c");
+  tree(c, 175, 196, 0.75, "#4e9a4e");
+  // bird (difference: missing on right)
+  if (variant === "left") {
+    ellipse(c, 300, 185, 13, 9, "#5b8dd9");
+    circle(c, 311, 178, 7, "#5b8dd9");
+    tri(c, 317, 178, 326, 181, 317, 184, "#f2a541");
+    circle(c, 312, 177, 1.8, "#222");
+    tri(c, 288, 183, 276, 176, 290, 192, "#4173b8");
+  }
+  // window frame cross
+  line(c, 230, 52, 230, 248, "#8a5a30", 8);
+  line(c, 132, 150, 328, 150, "#8a5a30", 8);
+  // curtains
+  rrect(c, 104, 30, 34, 240, 12, "#d94f5c");
+  rrect(c, 322, 30, 34, 240, 12, "#d94f5c");
+  for (let i = 0; i < 5; i++) {
+    line(c, 112 + i * 6, 42, 112 + i * 6, 258, "rgba(0,0,0,.15)", 3);
+    line(c, 330 + i * 6, 42, 330 + i * 6, 258, "rgba(0,0,0,.15)", 3);
+  }
+  rrect(c, 96, 22, 268, 12, 6, "#6b4226");
+  // picture frame on wall (difference: heart -> star)
+  rrect(c, 36, 70, 62, 74, 6, "#8a5a30");
+  rrect(c, 43, 77, 48, 60, 4, "#fff7ea");
+  if (variant === "left") heart(c, 67, 106, 15, "#d94f5c");
+  else star(c, 67, 106, 17, "#f2a541");
+  // plant (difference: flower count)
+  rrect(c, 378, 240, 52, 44, 6, "#c95f38");
+  rrect(c, 372, 232, 64, 14, 6, "#a84c2a");
+  line(c, 404, 232, 404, 196, "#4e9a4e", 5);
+  ellipse(c, 388, 210, 14, 8, "#5cb85c", -0.6);
+  ellipse(c, 420, 210, 14, 8, "#5cb85c", 0.6);
+  flower(c, 404, 188, "#f28bb4", "#ffd94d");
+  if (variant === "left") flower(c, 380, 202, "#b48ce8", "#fff");
+  // rug
+  ellipse(c, 230, 398, 170, 46, "#d94f5c");
+  ellipse(c, 230, 398, 132, 34, "#e8767f");
+  ellipse(c, 230, 398, 92, 23, "#f2a0a6");
+  // yarn ball (difference: color)
+  const yarn = variant === "right" ? "#3e7cb1" : "#b48ce8";
+  circle(c, 96, 402, 24, yarn);
+  c.beginPath(); c.arc(96, 402, 17, 0.3, 2.6); c.strokeStyle = "rgba(0,0,0,.25)"; c.lineWidth = 3; c.stroke();
+  c.beginPath(); c.arc(96, 402, 10, 2.2, 5.4); c.stroke();
+  c.beginPath(); c.moveTo(116, 414); c.quadraticCurveTo(150, 432, 178, 420);
+  c.strokeStyle = yarn; c.lineWidth = 3; c.stroke();
+  // Milo + Teddy
+  teddy(c, 306, 336, 0.92, {});
+  milo(c, 208, 322, 1.0, {});
+  // paw over teddy
+  ellipse(c, 262, 356, 18, 11, "#f59b3c", 0.5);
+}
+
+/* ============================================================
+   LEVEL 2 — Garden Picnic (6 differences, 90s)
+   ============================================================ */
+function paintLevel2(c, variant) {
+  const sky = c.createLinearGradient(0, 0, 0, 300);
+  sky.addColorStop(0, "#8fd3ff"); sky.addColorStop(1, "#dff4ff");
+  c.fillStyle = sky; c.fillRect(0, 0, W, 300);
+  c.fillStyle = "#79c25f"; c.fillRect(0, 300, W, 160);
+  ellipse(c, 90, 330, 180, 46, "#8fd07a");
+  ellipse(c, 400, 340, 170, 44, "#6fb95c");
+  // sun with face (difference: sunglasses on right)
+  circle(c, 66, 66, 34, "#ffd94d");
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4 + 0.4;
+    line(c, 66 + Math.cos(a) * 40, 66 + Math.sin(a) * 40,
+            66 + Math.cos(a) * 52, 66 + Math.sin(a) * 52, "#ffd94d", 5);
+  }
+  if (variant === "right") {
+    rrect(c, 38, 54, 24, 16, 6, "#333"); rrect(c, 70, 54, 24, 16, 6, "#333");
+    line(c, 62, 60, 70, 60, "#333", 4);
+  } else {
+    circle(c, 54, 60, 4, "#8a5a30"); circle(c, 78, 60, 4, "#8a5a30");
+  }
+  c.beginPath(); c.arc(66, 70, 12, 0.15 * Math.PI, 0.85 * Math.PI);
+  c.strokeStyle = "#8a5a30"; c.lineWidth = 3.5; c.stroke();
+  cloud(c, 210, 70, 1.0, "#fff");
+  cloud(c, 370, 52, 0.8, "#fff");
+  // rainbow (difference: missing stripe color change -> whole rainbow gone? no: extra cloud covers)
+  const rainbowCols = ["#e85454", "#f59b3c", "#ffd94d", "#6fb95c", "#5b8dd9"];
+  rainbowCols.forEach((col, i) => {
+    c.beginPath(); c.arc(392, 300, 118 - i * 13, Math.PI, Math.PI * 1.62);
+    c.strokeStyle = col; c.lineWidth = 12; c.stroke();
+  });
+  // trees
+  tree(c, 52, 268, 1.15, "#4e9a4e");
+  tree(c, 418, 262, 0.95, "#57a857");
+  // apples on left tree (difference: one missing)
+  circle(c, 30, 222, 7, "#e23b3b"); circle(c, 74, 210, 7, "#e23b3b");
+  if (variant === "left") circle(c, 52, 244, 7, "#e23b3b");
+  // fence
+  for (let x = 120; x <= 340; x += 36) {
+    rrect(c, x, 272, 14, 44, 3, "#e8d9c0");
+    tri(c, x, 272, x + 14, 272, x + 7, 260, "#e8d9c0");
+  }
+  line(c, 116, 288, 362, 288, "#d9c6a4", 6);
+  line(c, 116, 306, 362, 306, "#d9c6a4", 6);
+  // flowers row (difference: color of middle flower)
+  flower(c, 60, 392, "#f28bb4", "#ffd94d");
+  flower(c, 110, 416, variant === "right" ? "#5b8dd9" : "#f28bb4", "#ffd94d");
+  flower(c, 396, 400, "#b48ce8", "#fff");
+  flower(c, 428, 428, "#f28bb4", "#ffd94d");
+  line(c, 60, 404, 60, 424, "#4e9a4e", 4); line(c, 110, 428, 110, 446, "#4e9a4e", 4);
+  line(c, 396, 412, 396, 432, "#4e9a4e", 4); line(c, 428, 440, 428, 456, "#4e9a4e", 4);
+  // picnic blanket
+  c.save();
+  c.beginPath();
+  c.moveTo(130, 372); c.lineTo(330, 372); c.lineTo(362, 446); c.lineTo(98, 446);
+  c.closePath(); c.clip();
+  c.fillStyle = "#fff7ea"; c.fillRect(90, 364, 280, 90);
+  c.fillStyle = "rgba(217,79,92,.75)";
+  for (let x = 90; x < 380; x += 36) c.fillRect(x, 364, 18, 90);
+  for (let y = 364; y < 454; y += 22) c.fillRect(90, y, 280, 11);
+  c.restore();
+  // picnic basket (difference: lid open w/ bread vs closed)
+  rrect(c, 300, 388, 62, 40, 8, "#c98d5e");
+  for (let i = 0; i < 3; i++) line(c, 306, 398 + i * 11, 356, 398 + i * 11, "rgba(107,66,38,.5)", 3);
+  c.beginPath(); c.arc(331, 390, 26, Math.PI, 0); c.strokeStyle = "#a8743f"; c.lineWidth = 6; c.stroke();
+  if (variant === "right") {
+    ellipse(c, 331, 382, 20, 11, "#e8b96f");           // bread loaf peeking out
+    line(c, 320, 378, 326, 384, "#c98d3e", 3);
+    line(c, 332, 376, 338, 382, "#c98d3e", 3);
+  } else {
+    rrect(c, 296, 378, 70, 14, 6, "#a8743f");          // closed lid
+  }
+  // teapot + cups
+  ellipse(c, 158, 404, 22, 17, "#3e7cb1");
+  circle(c, 158, 386, 6, "#2c5a82");
+  tri(c, 138, 400, 122, 390, 140, 412, "#3e7cb1");
+  c.beginPath(); c.arc(182, 402, 10, -1.2, 1.2); c.strokeStyle = "#2c5a82"; c.lineWidth = 5; c.stroke();
+  rrect(c, 196, 412, 20, 14, 4, "#fff"); rrect(c, 196, 412, 20, 5, 2, "#d94f5c");
+  // butterfly (difference: wing color)
+  const bf = variant === "right" ? "#f59b3c" : "#b48ce8";
+  ellipse(c, 238, 150, 15, 10, bf, -0.6); ellipse(c, 268, 150, 15, 10, bf, 0.6);
+  ellipse(c, 242, 168, 11, 8, bf, 0.5); ellipse(c, 264, 168, 11, 8, bf, -0.5);
+  ellipse(c, 253, 160, 4, 14, "#4a2c14");
+  line(c, 253, 148, 242, 134, "#4a2c14", 2); line(c, 253, 148, 264, 134, "#4a2c14", 2);
+  circle(c, 241, 133, 3, "#4a2c14"); circle(c, 265, 133, 3, "#4a2c14");
+  // Milo + Teddy on blanket (difference: Milo bow tie on right)
+  teddy(c, 268, 330, 0.8, {});
+  milo(c, 196, 322, 0.92, { bow: variant === "right" });
+  ellipse(c, 240, 352, 16, 10, "#f59b3c", 0.5);
+}
+
+/* ============================================================
+   LEVEL 3 — Starry Night Camp (7 differences, 75s)
+   ============================================================ */
+function paintLevel3(c, variant) {
+  const sky = c.createLinearGradient(0, 0, 0, 340);
+  sky.addColorStop(0, "#141c3f"); sky.addColorStop(1, "#2c3a6e");
+  c.fillStyle = sky; c.fillRect(0, 0, W, 340);
+  c.fillStyle = "#23301f"; c.fillRect(0, 340, W, 120);
+  ellipse(c, 80, 356, 190, 40, "#2c4028");
+  ellipse(c, 410, 360, 170, 38, "#2c4028");
+  // stars (difference: one big star missing on right)
+  const stars = [[40,50],[110,90],[180,40],[250,80],[330,46],[420,96],[70,150],
+                 [150,140],[300,140],[400,170],[210,110],[30,220],[440,220]];
+  stars.forEach(([x, y], i) => star(c, x, y, i % 3 === 0 ? 7 : 5, "#ffe9a8"));
+  if (variant === "left") star(c, 368, 108, 13, "#ffd94d");
+  // moon (difference: crescent vs full)
+  circle(c, 392, 74, 30, "#f7ead0");
+  if (variant === "left") circle(c, 378, 64, 26, "#1b2650");
+  else { circle(c, 382, 66, 5, "#e3d3ae"); circle(c, 402, 86, 4, "#e3d3ae"); }
+  // pine trees
+  function pine(x, y, s) {
+    rrect(c, x - 5 * s, y, 10 * s, 30 * s, 4 * s, "#4a2c14");
+    tri(c, x - 34 * s, y + 4 * s, x + 34 * s, y + 4 * s, x, y - 52 * s, "#1f4a34");
+    tri(c, x - 27 * s, y - 26 * s, x + 27 * s, y - 26 * s, x, y - 76 * s, "#27603f");
+    tri(c, x - 19 * s, y - 52 * s, x + 19 * s, y - 52 * s, x, y - 96 * s, "#2f7350");
+  }
+  pine(48, 330, 1.1); pine(112, 344, 0.8); pine(416, 334, 1.0);
+  // tent (difference: door open w/ light vs closed)
+  tri(c, 128, 392, 252, 392, 190, 272, "#e8763a");
+  tri(c, 190, 272, 252, 392, 190, 392, "#d1642c");
+  if (variant === "right") {
+    tri(c, 164, 392, 216, 392, 190, 322, "#ffd94d");
+    tri(c, 164, 392, 190, 322, 178, 392, "#c25424");
+    tri(c, 216, 392, 190, 322, 202, 392, "#c25424");
+  } else {
+    tri(c, 164, 392, 216, 392, 190, 322, "#b84f20");
+    line(c, 190, 322, 190, 392, "#8a3c16", 4);
+  }
+  line(c, 128, 392, 96, 414, "#c9b18a", 3); line(c, 252, 392, 284, 414, "#c9b18a", 3);
+  circle(c, 96, 416, 4, "#8a5a30"); circle(c, 284, 416, 4, "#8a5a30");
+  star(c, 190, 300, 9, "#fff3d6");
+  // campfire (difference: marshmallow stick on right)
+  ellipse(c, 340, 424, 44, 13, "#3a2c1c");
+  line(c, 312, 428, 368, 416, "#6b4226", 9);
+  line(c, 312, 416, 368, 428, "#7a4a26", 9);
+  tri(c, 318, 420, 362, 420, 340, 368, "#f2762e");
+  tri(c, 328, 420, 352, 420, 340, 384, "#f59b3c");
+  tri(c, 334, 420, 346, 420, 340, 396, "#ffd94d");
+  circle(c, 322, 388, 3, "#ffb84f"); circle(c, 358, 378, 2.5, "#ffb84f");
+  circle(c, 346, 360, 2, "#ffb84f");
+  if (variant === "right") {
+    line(c, 402, 442, 356, 402, "#c9b18a", 4);
+    rrect(c, 342, 388, 18, 16, 6, "#fff7ea");
+  }
+  // lantern (difference: lit vs unlit)
+  line(c, 84, 356, 84, 338, "#8a5a30", 4);
+  rrect(c, 70, 356, 28, 38, 7, "#3a3a44");
+  rrect(c, 76, 362, 16, 26, 5, variant === "right" ? "#5a5a66" : "#ffd94d");
+  if (variant === "left") {
+    const glow = c.createRadialGradient(84, 375, 4, 84, 375, 52);
+    glow.addColorStop(0, "rgba(255,217,77,.45)"); glow.addColorStop(1, "rgba(255,217,77,0)");
+    c.fillStyle = glow; c.fillRect(28, 319, 112, 112);
+  }
+  // owl on branch (difference: eyes open vs closed)
+  line(c, 392, 252, 452, 240, "#4a2c14", 8);
+  ellipse(c, 424, 224, 20, 24, "#8a6242");
+  ellipse(c, 424, 232, 13, 16, "#e8d9c0");
+  tri(c, 408, 206, 404, 192, 418, 202, "#8a6242");
+  tri(c, 440, 206, 444, 192, 430, 202, "#8a6242");
+  circle(c, 416, 218, 7.5, "#fff"); circle(c, 432, 218, 7.5, "#fff");
+  if (variant === "right") {
+    line(c, 410, 218, 422, 218, "#4a2c14", 3);
+    line(c, 426, 218, 438, 218, "#4a2c14", 3);
+  } else {
+    circle(c, 416, 218, 3.4, "#222"); circle(c, 432, 218, 3.4, "#222");
+  }
+  tri(c, 420, 226, 428, 226, 424, 232, "#f2a541");
+  // fireflies (difference: count)
+  const flies = variant === "left"
+    ? [[140, 240], [300, 220], [70, 290], [380, 300], [240, 180]]
+    : [[140, 240], [300, 220], [70, 290]];
+  flies.forEach(([x, y]) => {
+    const g = c.createRadialGradient(x, y, 1, x, y, 14);
+    g.addColorStop(0, "rgba(220,255,150,.95)"); g.addColorStop(1, "rgba(220,255,150,0)");
+    c.fillStyle = g; c.fillRect(x - 14, y - 14, 28, 28);
+    circle(c, x, y, 2.6, "#eaffb0");
+  });
+  // Milo sleepy + Teddy with heart patch (difference: patch on right)
+  teddy(c, 196, 392, 0.78, { heartPatch: variant === "right" });
+  milo(c, 128, 388, 0.85, { sleepy: true });
+  ellipse(c, 168, 412, 15, 9, "#f59b3c", 0.5);
+  // Zzz
+  c.fillStyle = "#cdd8ff"; c.font = "bold 20px sans-serif";
+  c.fillText("z", 84, 330); c.font = "bold 26px sans-serif"; c.fillText("Z", 70, 306);
+}
+
+/* ---------- level definitions ---------- */
+const LEVELS = [
+  {
+    name: "Cozy Window", time: 90, paint: paintLevel1,
+    diffs: [
+      { x: 280, y: 100, r: 44, label: "The sun changed color" },
+      { x: 304, y: 183, r: 34, label: "The little bird flew away" },
+      { x: 67,  y: 106, r: 38, label: "Heart became a star" },
+      { x: 382, y: 202, r: 30, label: "A flower is missing" },
+      { x: 96,  y: 402, r: 36, label: "The yarn changed color" }
+    ]
+  },
+  {
+    name: "Garden Picnic", time: 90, paint: paintLevel2,
+    diffs: [
+      { x: 66,  y: 62,  r: 40, label: "The sun got sunglasses" },
+      { x: 52,  y: 244, r: 30, label: "An apple is missing" },
+      { x: 110, y: 416, r: 30, label: "A flower changed color" },
+      { x: 331, y: 384, r: 42, label: "Bread peeked out of the basket" },
+      { x: 253, y: 158, r: 42, label: "The butterfly changed color" },
+      { x: 196, y: 334, r: 34, label: "Milo got a bow tie" }
+    ]
+  },
+  {
+    name: "Starry Night Camp", time: 75, paint: paintLevel3,
+    diffs: [
+      { x: 368, y: 108, r: 34, label: "A big star vanished" },
+      { x: 392, y: 74,  r: 42, label: "Crescent moon became full" },
+      { x: 190, y: 360, r: 48, label: "The tent door opened" },
+      { x: 352, y: 400, r: 44, label: "A marshmallow appeared" },
+      { x: 84,  y: 375, r: 38, label: "The lantern went out" },
+      { x: 424, y: 220, r: 40, label: "The owl fell asleep" },
+      { x: 196, y: 416, r: 36, label: "Teddy got a heart patch" }
+    ]
+  }
+];
+
+/* ---------- game state ---------- */
+let levelIdx = 0, found = new Set(), score = 0, totalScore = 0;
+let timeLeft = 0, timerId = null, playing = false, hintRing = null;
+const $ = id => document.getElementById(id);
+
+function drawScene() {
+  const lv = LEVELS[levelIdx];
+  lv.paint(lctx, "left");
+  lv.paint(rctx, "right");
+  // found rings on both boards
+  found.forEach(i => {
+    const d = lv.diffs[i];
+    [lctx, rctx].forEach(c => {
+      c.beginPath(); c.arc(d.x, d.y, d.r * 0.82, 0, Math.PI * 2);
+      c.strokeStyle = "#7ec850"; c.lineWidth = 5; c.stroke();
+      c.beginPath(); c.arc(d.x, d.y, d.r * 0.82, 0, Math.PI * 2);
+      c.strokeStyle = "rgba(255,255,255,.85)"; c.lineWidth = 1.6; c.stroke();
+    });
+  });
+  if (hintRing) {
+    [lctx, rctx].forEach(c => {
+      c.beginPath(); c.arc(hintRing.x, hintRing.y, hintRing.r, 0, Math.PI * 2);
+      c.strokeStyle = "#ffd94d"; c.lineWidth = 4; c.setLineDash([8, 7]); c.stroke();
+      c.setLineDash([]);
+    });
+  }
+}
+function updateHud() {
+  const lv = LEVELS[levelIdx];
+  $("hud-level").textContent = `Level ${levelIdx + 1} / ${LEVELS.length} · ${lv.name}`;
+  $("hud-found").textContent = `Found ${found.size} / ${lv.diffs.length}`;
+  const t = $("hud-time");
+  t.textContent = `⏱ ${Math.max(0, timeLeft)}s`;
+  t.classList.toggle("warn", timeLeft <= 10 && playing);
+  $("hud-score").textContent = `⭐ ${totalScore + score}`;
+  $("dots").innerHTML = lv.diffs.map((_, i) =>
+    `<div class="dot${found.has(i) ? " found" : ""}"></div>`).join("");
+}
+function setMsg(text) { $("msg").textContent = text; }
+
+function startLevel(idx) {
+  levelIdx = idx;
+  found = new Set(); score = 0; hintRing = null;
+  timeLeft = LEVELS[idx].time; playing = true;
+  $("overlay").classList.remove("show");
+  $("btn-hint").disabled = false;
+  drawScene(); updateHud();
+  setMsg(`Level ${idx + 1}: ${LEVELS[idx].name} — find ${LEVELS[idx].diffs.length} differences!`);
+  clearInterval(timerId);
+  timerId = setInterval(() => {
+    if (!playing) return;
+    timeLeft--; updateHud();
+    if (timeLeft <= 0) endLevel(false);
+  }, 1000);
+}
+function endLevel(won) {
+  playing = false; clearInterval(timerId);
+  const lv = LEVELS[levelIdx];
+  if (won) {
+    const bonus = timeLeft * 10;
+    score += bonus; totalScore += score;
+    const last = levelIdx === LEVELS.length - 1;
+    $("ov-emoji").textContent = last ? "🏆" : "🎉";
+    $("ov-title").textContent = last ? "You beat the game!" : "Level complete!";
+    $("ov-text").innerHTML =
+      `You found all ${lv.diffs.length} differences with ${timeLeft}s to spare.<br>` +
+      `Time bonus +${bonus} pts<br><span class="big-score">Total score: ${totalScore} ⭐</span>` +
+      (last ? "<br>Milo and Teddy can sleep in peace. Thanks for playing!" : "");
+    $("ov-btn").textContent = last ? "Play again ↻" : "Next level →";
+    $("ov-btn").onclick = () => { if (last) { totalScore = 0; startLevel(0); } else startLevel(levelIdx + 1); };
+  } else {
+    const missed = lv.diffs.filter((_, i) => !found.has(i)).map(d => "• " + d.label).join("<br>");
+    $("ov-emoji").textContent = "⏰";
+    $("ov-title").textContent = "Time's up!";
+    $("ov-text").innerHTML =
+      `You found ${found.size} of ${lv.diffs.length}. Still hiding:<br>${missed}<br>` +
+      `<span class="big-score">Score so far: ${totalScore + score} ⭐</span>`;
+    totalScore += score; score = 0;
+    $("ov-btn").textContent = "Try again ↻";
+    $("ov-btn").onclick = () => startLevel(levelIdx);
+  }
+  updateHud();
+  $("overlay").classList.add("show");
+}
+function handleClick(ev) {
+  if (!playing) return;
+  const rect = ev.target.getBoundingClientRect();
+  const x = (ev.clientX - rect.left) * W / rect.width;
+  const y = (ev.clientY - rect.top) * H / rect.height;
+  const lv = LEVELS[levelIdx];
+  for (let i = 0; i < lv.diffs.length; i++) {
+    if (found.has(i)) continue;
+    const d = lv.diffs[i];
+    if (Math.hypot(x - d.x, y - d.y) <= d.r) {
+      found.add(i); score += 100; hintRing = null;
+      drawScene(); updateHud();
+      setMsg(`✅ ${d.label}! +100 pts (${found.size}/${lv.diffs.length})`);
+      if (found.size === lv.diffs.length) setTimeout(() => endLevel(true), 450);
+      return;
+    }
+  }
+  // wrong click: shake + time penalty
+  timeLeft = Math.max(0, timeLeft - 5); score = Math.max(0, score - 20);
+  updateHud();
+  setMsg("❌ Not there… −5 seconds, −20 pts. Keep looking!");
+  ev.target.animate(
+    [{ transform: "translateX(0)" }, { transform: "translateX(-6px)" },
+     { transform: "translateX(6px)" }, { transform: "translateX(0)" }],
+    { duration: 220 });
+  if (timeLeft <= 0) endLevel(false);
+}
+left.addEventListener("click", handleClick);
+right.addEventListener("click", handleClick);
+
+$("btn-hint").addEventListener("click", () => {
+  if (!playing) return;
+  const lv = LEVELS[levelIdx];
+  const remaining = lv.diffs.map((d, i) => i).filter(i => !found.has(i));
+  if (!remaining.length) return;
+  const i = remaining[Math.floor(Math.random() * remaining.length)];
+  hintRing = { x: lv.diffs[i].x, y: lv.diffs[i].y, r: lv.diffs[i].r * 1.25 };
+  score = Math.max(0, score - 50);
+  drawScene(); updateHud();
+  setMsg("💡 Hint: look inside the dashed circle… (−50 pts)");
+  setTimeout(() => { hintRing = null; if (playing) drawScene(); }, 2600);
+});
+$("btn-restart").addEventListener("click", () => startLevel(levelIdx));
+$("btn-menu").addEventListener("click", () => {
+  playing = false; clearInterval(timerId);
+  $("ov-emoji").textContent = "🗺️";
+  $("ov-title").textContent = "Choose a level";
+  $("ov-text").innerHTML = LEVELS.map((lv, i) =>
+    `<button style="margin:4px" onclick="pickLevel(${i})">${i + 1}. ${lv.name} (${lv.diffs.length} diffs · ${lv.time}s)</button>`
+  ).join("<br>");
+  $("ov-btn").textContent = "Close";
+  $("ov-btn").onclick = () => { $("overlay").classList.remove("show"); startLevel(levelIdx); };
+  $("overlay").classList.add("show");
+});
+window.pickLevel = i => { totalScore = 0; startLevel(i); };
+
+startLevel(0);
+</script>
+</body>
+</html>
