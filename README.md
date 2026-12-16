@@ -22,3 +22,9 @@ Open `game/index.html` in any desktop (or mobile) browser. It works 100% offline
 - Scenes are painted by functions; each level defines its differences as
   `{x, y, r, label}` hit-zones, so adding levels is trivial.
 - Responsive canvas scaling; touch clicks supported.
+
+![make.fun](https://make.fun/badge/best-spot-the-difference-game-20261216-0400.svg)
+![rank](https://make.fun/badge/best-spot-the-difference-game-20261216-0400/ammnesia22/milo-spot-the-difference/rank.svg)
+![reward](https://make.fun/badge/best-spot-the-difference-game-20261216-0400/ammnesia22/milo-spot-the-difference/reward.svg)
+
+Bounty: https://make.fun/bounty/best-spot-the-difference-game-20261216-0400
