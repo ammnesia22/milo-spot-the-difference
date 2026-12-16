@@ -27,4 +27,4 @@ Open `game/index.html` in any desktop (or mobile) browser. It works 100% offline
 ![rank](https://make.fun/badge/best-spot-the-difference-game-20261216-0400/ammnesia22/milo-spot-the-difference/rank.svg)
 ![reward](https://make.fun/badge/best-spot-the-difference-game-20261216-0400/ammnesia22/milo-spot-the-difference/reward.svg)
 
-Bounty: https://make.fun/bounty/best-spot-the-difference-game-20261216-0400
+[Enter this bounty on make.fun](https://make.fun/bounty/best-spot-the-difference-game-20261216-0400)
